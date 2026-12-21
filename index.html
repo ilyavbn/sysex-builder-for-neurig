@@ -456,14 +456,14 @@ input.vin.changed { border-color: #ffb84d; color: #ffb84d; }
 <header class="topbar">
   <div class="brand">SysEx Builder for NEURIG<span data-i18n-html="brandSub">Beta / Chocolate Plus 用 / ver. v0.5.1</span></div>
   <div class="hgroup">
-  <nav class="hnav"><a href="https://note.com/nozomukumagai/n/ndfb57daf12a4" target="_blank" rel="noopener" data-i18n="開発記（note）">開発記（note）</a><a href="#about" data-i18n="できること">できること</a><a href="#disc" data-i18n="免責">免責</a></nav>
+  <nav class="hnav"><a href="https://note.com/nozomukumagai/n/ndfb57daf12a4" target="_blank" rel="noopener" data-i18n="開発記（note）">開発記（note）</a><a href="#about" data-i18n="できること">できること</a><a href="#chocolate" data-i18n="Chocolate Plus の設定">Chocolate Plus の設定</a><a href="#disc" data-i18n="免責">免責</a></nav>
   <span class="hsp"></span>
   <select id="langSel" aria-label="Language"><option value="ja">日本語</option><option value="en">English</option></select>
   </div>
 </header>
 <p class="tagline" data-i18n-html="tagline">NEURIG のエフェクトを編集して、外部フットスイッチ用の SysEx を書き出す<b>非公式</b>ツールです（ZOOM とは関係ありません。ZOOM への問い合わせはご遠慮ください）。</p>
 <div id="introBox">
-  <div class="intro"><b data-i18n="はじめに">はじめに</b><ol><li data-i18n-html="intro1">Chrome / Edge で開き、PC と NEURIG を USB でつなぐ（iPhone / iPad は不可）</li><li data-i18n-html="intro3">本体のオートセーブを OFF にする</li><li data-i18n-html="intro4">読み込み直後は数秒だけ音がミュートされます（全ブロックの Slot を先読みしている間です）</li></ol><button type="button" class="sub sm" id="introOk" data-i18n="わかった">わかった</button></div>
+  <div class="intro"><b data-i18n="はじめに">はじめに</b><ol><li data-i18n-html="intro1">Chrome / Edge で開き、PC と NEURIG を USB でつなぐ（iPhone / iPad は不可）</li><li data-i18n-html="intro3">本体のオートセーブを OFF にする</li><li data-i18n-html="intro4">読み込み直後は数秒だけ音がミュートされます（全ブロックの Slot を先読みしている間です）</li><li data-i18n-html="introChoco">Chocolate Plus で使うなら、先に <a href="#chocolate">Chocolate Plus の設定</a> を読む</li></ol><button type="button" class="sub sm" id="introOk" data-i18n="わかった">わかった</button></div>
   <p class="introMini"><span data-i18n-html="introMini">はじめに：Chrome / Edge と USB で接続、オートセーブは OFF。</span> <button type="button" class="sub sm" id="introOpen" data-i18n="開く">開く</button></p>
 </div>
 <div class="toolbar">
@@ -580,6 +580,38 @@ input.vin.changed { border-color: #ffb84d; color: #ffb84d; }
 ・本体への保存（開発中）<br>
 ・複数ブロック分をまとめた SysEx（開発中）<br>
 ・全部が1画面にあります。本体では奥のメニューにある Rig Mode の切替も、ページを潜らずその場でできます</div></details>
+<details class="about" id="chocolate"><summary data-i18n="Chocolate Plus の設定">Chocolate Plus の設定</summary><div data-i18n-html="chocoBox"><b>つなぎ方</b><br>
+・エフェクトの切替（SysEx）が効くのは USB 接続だけです。Chocolate Plus のスイッチを H（ホスト）にし、HOST 端子（USB-A）から<b>データ通信できる</b> USB-A → USB-C ケーブルで NEURIG の USB-C につなぎます。Chocolate Plus の USB-C には別に電源をつなぎます<br>
+・NEURIG に「Cable No Data support」と出るときは、データが通っていません（多くは充電専用ケーブル）。データ通信できるケーブルに替え、Chocolate Plus のスイッチが H か確認してください<br>
+・TRS 接続（MidiSuite で PEDAL 端子を TRS-MIDI にし、3.5 mm ステレオケーブルで NEURIG の MIDI IN へ）で動作を確認できたのは Program Change と CC#69 です。エフェクトの ON/OFF（SysEx）は、NEURIG（ファームウェア 1.32）が MIDI IN からは実行しませんでした<br>
+・USB ハブを挟むと、Chocolate Plus のホスト機能は動作しませんでした（手持ちのハブで確認）<br>
+・パソコンは要りません。このページが接続時に送るセッション開始（50）も不要です<br>
+・HOST 端子から給電すると NEURIG に充電中と表示されます。バッテリーが減るかは Chocolate Plus の電源しだいでした：モバイルバッテリー（20 W）では少しずつ減り、充電ステーションでは 1 時間弾いても減りませんでした。本番で使う電源で確かめ、NEURIG は満充電にしておいてください<br>
+<br>
+<b>「生成」と「復帰」の入れ先</b><br>
+・Advanced Custom Mode 1 で、2つのグループを交互に送る押し方（MidiSuite の「Single Tap (Two Groups Switching)」）を選びます<br>
+・1つ目のグループに「生成」、2つ目に「復帰」を入れます。1回目に踏むと「生成」、2回目は「復帰」、以後交互に送られます<br>
+・1つのボタンで1つの切替（ON ⇄ OFF）です<br>
+<br>
+<b>ずれを防ぐためのルール</b><br>
+・切り替えるブロックは、そのリグの全プログラムで「復帰」の状態（ふつうは OFF）で保存し、On/Off Control の対象にもしません<br>
+・そのブロックは、そのボタンでだけ操作します。他のボタンや純正アプリ（SessionZ Pedal）では触りません<br>
+・リグを変える前に、切替を「復帰」に戻しておきます。戻さずにリグを変えると、SysEx の変更は消えますが、ボタンは次に「復帰」を送るため、最初の1踏みが空振りします<br>
+・リグはプログラムモードで使います（ストンプモードでは本体のフットスイッチもブロックを切り替えるため）<br>
+・SysEx が指定するのはエフェクトではなくブロックの番号です。ボタンを使うリグでは、どれも同じエフェクトを同じブロックに置きます<br>
+<br>
+<b>容量</b><br>
+・ON/OFF とパラメーターのメッセージは1つ 15 バイトです<br>
+・このページのメーターは 128 バイトまでです（Chocolate Plus への貼り付けで実測）。MidiSuite の設定ファイル（.fcp）では、1グループの SysEx の領域は 127 バイトに見えます。15 バイトのメッセージなら、どちらでも 8 つまでです<br>
+<br>
+<b>Mac 版 MidiSuite 2.0.1</b><br>
+・テストした Mac（2026年12月）では、設定ファイル（.fcp）の書き出しが ENTITLEMENT エラーで失敗しました。SysEx を手で入力するだけなら、ファイルは要りません<br>
+<br>
+<b>確認済み・未確認</b>（ファームウェア 1.32、2026年12月）<br>
+・確認済み：HOST 経由の USB 接続／セッションなしで Program Change と SysEx が効く／1踏みで SysEx 3つ／2つのグループが交互に送られる／SysEx の変更はプログラムを変えても残り、リグを変えると消える／MIDI IN からのブロック ON/OFF の SysEx は実行されない<br>
+・未確認：Chocolate Plus の電源を入れ直したとき、切替が1回目（生成）から始まるか／上限が 127 と 128 バイトのどちらか／1踏みで 4 つ以上の SysEx がすべて実行されるか（確認は 3 つまで）／TRS での Bank Select（CC#0・CC#32）／Chocolate Plus から送るパラメーター（つまみ）のメッセージ<br>
+<br>
+<span class="note">Chocolate Plus ユーザーによる実機テストのメモ</span></div></details>
 <h2><span data-i18n="試用レポート">試用レポート</span> <span class="tipwrap"><span class="tipmark">?</span><span class="tip" data-i18n-html="reportNote">本文なしでも大歓迎です。ログが自動で添付されるので、送信ボタンを押すだけで助かります。バージョン情報・ブラウザ情報も自動で付きます。連絡先は任意です（追加でお聞きしたい場合のみ使います）。</span></span></h2>
 <textarea id="reportBody" rows="4" placeholder="感想だけでも助かります（空でも送信できます）" data-i18n-ph="感想だけでも助かります（空でも送信できます）"></textarea>
 <div class="edrow" style="margin-top:6px;">
@@ -7155,6 +7187,7 @@ document.addEventListener("scroll", () => { tipFloat.style.display = "none"; }, 
 // ===== UI2（段階1）: 見た目のための小さな処理。通信は既存の関数（discardAllEdits など）だけを使う =====
 Object.assign(L10N, {
   "開発記（note）": "Dev story (note, Japanese)", "できること": "Features", "免責": "Disclaimer", "はじめに": "Getting started", "わかった": "Got it", "開く": "Show",
+  "Chocolate Plus の設定": "Chocolate Plus setup",
   "ツールを使っている間は、本体では保存しないでください。": "Do not save on the device while using this tool.", "ツールを使っている間は、本体では保存しないでください。保存はこのボタンから行います。": "Do not save on the device while using this tool. Save with this button.",
   "Rig Mode の変更": "Change Rig Mode", "今のリグに上書き保存": "Save over the current rig", "オートセーブは OFF で": "Keep Auto Save OFF", "全部元に戻す": "Revert all", "変更を破棄": "Discard changes", "上書き保存": "Overwrite", "本体の値を取得": "Get device values", "準備中": "Coming soon",
   "Volume・Tempo・EXT の変更": "Volume / Tempo / EXT settings", "Edit 2（2つ目の音）": "Edit 2 (second sound)", "複数ブロックをまとめた SysEx": "Combined SysEx for multiple blocks",
@@ -7172,6 +7205,8 @@ Object.assign(HTML_I18N, {
   intro3: ["本体のオートセーブを OFF にする", "Turn Auto Save OFF on the NEURIG"],
   intro4: ["読み込み直後は数秒だけ音がミュートされます（全ブロックの Slot を先読みしている間です）", "Right after loading, the sound is muted for a few seconds while all blocks' Slot values are pre-read"],
   introMini: ["はじめに：Chrome / Edge と USB で接続、オートセーブは OFF。", "Getting started: Chrome / Edge + USB, Auto Save OFF."],
+  introChoco: ["Chocolate Plus で使うなら、先に <a href=\"#chocolate\">Chocolate Plus の設定</a> を読む", "With a Chocolate Plus, read <a href=\"#chocolate\">Chocolate Plus setup</a> first"],
+  chocoBox: ["<b>つなぎ方</b><br>\n・エフェクトの切替（SysEx）が効くのは USB 接続だけです。Chocolate Plus のスイッチを H（ホスト）にし、HOST 端子（USB-A）から<b>データ通信できる</b> USB-A → USB-C ケーブルで NEURIG の USB-C につなぎます。Chocolate Plus の USB-C には別に電源をつなぎます<br>\n・NEURIG に「Cable No Data support」と出るときは、データが通っていません（多くは充電専用ケーブル）。データ通信できるケーブルに替え、Chocolate Plus のスイッチが H か確認してください<br>\n・TRS 接続（MidiSuite で PEDAL 端子を TRS-MIDI にし、3.5 mm ステレオケーブルで NEURIG の MIDI IN へ）で動作を確認できたのは Program Change と CC#69 です。エフェクトの ON/OFF（SysEx）は、NEURIG（ファームウェア 1.32）が MIDI IN からは実行しませんでした<br>\n・USB ハブを挟むと、Chocolate Plus のホスト機能は動作しませんでした（手持ちのハブで確認）<br>\n・パソコンは要りません。このページが接続時に送るセッション開始（50）も不要です<br>\n・HOST 端子から給電すると NEURIG に充電中と表示されます。バッテリーが減るかは Chocolate Plus の電源しだいでした：モバイルバッテリー（20 W）では少しずつ減り、充電ステーションでは 1 時間弾いても減りませんでした。本番で使う電源で確かめ、NEURIG は満充電にしておいてください<br>\n<br>\n<b>「生成」と「復帰」の入れ先</b><br>\n・Advanced Custom Mode 1 で、2つのグループを交互に送る押し方（MidiSuite の「Single Tap (Two Groups Switching)」）を選びます<br>\n・1つ目のグループに「生成」、2つ目に「復帰」を入れます。1回目に踏むと「生成」、2回目は「復帰」、以後交互に送られます<br>\n・1つのボタンで1つの切替（ON ⇄ OFF）です<br>\n<br>\n<b>ずれを防ぐためのルール</b><br>\n・切り替えるブロックは、そのリグの全プログラムで「復帰」の状態（ふつうは OFF）で保存し、On/Off Control の対象にもしません<br>\n・そのブロックは、そのボタンでだけ操作します。他のボタンや純正アプリ（SessionZ Pedal）では触りません<br>\n・リグを変える前に、切替を「復帰」に戻しておきます。戻さずにリグを変えると、SysEx の変更は消えますが、ボタンは次に「復帰」を送るため、最初の1踏みが空振りします<br>\n・リグはプログラムモードで使います（ストンプモードでは本体のフットスイッチもブロックを切り替えるため）<br>\n・SysEx が指定するのはエフェクトではなくブロックの番号です。ボタンを使うリグでは、どれも同じエフェクトを同じブロックに置きます<br>\n<br>\n<b>容量</b><br>\n・ON/OFF とパラメーターのメッセージは1つ 15 バイトです<br>\n・このページのメーターは 128 バイトまでです（Chocolate Plus への貼り付けで実測）。MidiSuite の設定ファイル（.fcp）では、1グループの SysEx の領域は 127 バイトに見えます。15 バイトのメッセージなら、どちらでも 8 つまでです<br>\n<br>\n<b>Mac 版 MidiSuite 2.0.1</b><br>\n・テストした Mac（2026年12月）では、設定ファイル（.fcp）の書き出しが ENTITLEMENT エラーで失敗しました。SysEx を手で入力するだけなら、ファイルは要りません<br>\n<br>\n<b>確認済み・未確認</b>（ファームウェア 1.32、2026年12月）<br>\n・確認済み：HOST 経由の USB 接続／セッションなしで Program Change と SysEx が効く／1踏みで SysEx 3つ／2つのグループが交互に送られる／SysEx の変更はプログラムを変えても残り、リグを変えると消える／MIDI IN からのブロック ON/OFF の SysEx は実行されない<br>\n・未確認：Chocolate Plus の電源を入れ直したとき、切替が1回目（生成）から始まるか／上限が 127 と 128 バイトのどちらか／1踏みで 4 つ以上の SysEx がすべて実行されるか（確認は 3 つまで）／TRS での Bank Select（CC#0・CC#32）／Chocolate Plus から送るパラメーター（つまみ）のメッセージ<br>\n<br>\n<span class=\"note\">Chocolate Plus ユーザーによる実機テストのメモ</span>", "<b>Connection</b><br>\n• Effect switching (SysEx) works only over USB. Set the Chocolate Plus switch to H (host) and connect its HOST port (USB-A) to the NEURIG's USB-C with a USB-A to USB-C cable <b>that carries data</b>. The Chocolate Plus needs its own power on its USB-C port<br>\n• \"Cable No Data support\" on the NEURIG means no data gets through (usually a charge-only cable). Use a cable that carries data and check that the Chocolate Plus switch is on H<br>\n• Over TRS (PEDAL jack set to TRS-MIDI in MidiSuite, 3.5 mm stereo cable to the NEURIG's MIDI IN) Program Change and CC#69 were confirmed to work. Effect ON/OFF (SysEx) arriving on MIDI IN was not executed by NEURIG firmware 1.32<br>\n• The Chocolate Plus host did not work through a USB hub (tested with one hub)<br>\n• No computer is needed, and neither is the session start (50) this page sends on Connect<br>\n• Powered from the HOST port, the NEURIG shows charging. Whether the battery held its charge depended on the Chocolate Plus power supply: on a 20 W power bank it drained slowly, on a charging station it did not drop over an hour of playing. Check the supply you will use on stage, and charge the NEURIG fully first<br>\n<br>\n<b>Where Generated / Undo go</b><br>\n• In Advanced Custom Mode 1, choose the press option that alternates two groups (MidiSuite: \"Single Tap (Two Groups Switching)\")<br>\n• Put Generated in the first group and Undo in the second: press 1 sends Generated, press 2 sends Undo, and so on<br>\n• One button = one toggle (ON ⇄ OFF)<br>\n<br>\n<b>Rules to stay in step</b><br>\n• Save the toggled blocks in their Undo state (usually OFF) in every program of the rig, and do not make them On/Off Control targets<br>\n• Only that button touches those blocks: not other buttons, not the SessionZ Pedal app<br>\n• Change rigs only after the toggles are back at Undo. Otherwise the rig change clears the SysEx changes, but the button still sends Undo next, so the first press does nothing<br>\n• Use rigs in Program mode (in Stomp mode the NEURIG footswitches switch blocks too)<br>\n• SysEx addresses a block number, not an effect: in every rig that uses the button, put the same effect in the same block<br>\n<br>\n<b>Size</b><br>\n• ON/OFF and parameter messages are 15 bytes each<br>\n• This page's meter allows 128 bytes (measured by pasting into the Chocolate Plus). In the MidiSuite settings file (.fcp) each group appears to have room for 127 bytes. With 15-byte messages, up to 8 fit either way<br>\n<br>\n<b>MidiSuite 2.0.1 on Mac</b><br>\n• On the Mac used for testing (Dec 2026), exporting a settings file (.fcp) failed with an ENTITLEMENT error. Typing SysEx in by hand needs no file<br>\n<br>\n<b>Verified / not verified</b> (firmware 1.32, Dec 2026)<br>\n• Verified: USB link via HOST; Program Change and SysEx without a session; 3 SysEx in one press; the two groups alternate; SysEx changes survive a program change and are cleared by a rig change; block ON/OFF SysEx from MIDI IN is not executed<br>\n• Not verified: whether a toggle starts again at press 1 (Generated) after the Chocolate Plus is switched off and on; whether the limit is 127 or 128 bytes; whether more than 3 SysEx in one press are all executed (checked up to 3); Bank Select (CC#0/CC#32) over TRS; parameter (knob) messages sent from the Chocolate Plus<br>\n<br>\n<span class=\"note\">Notes from a Chocolate Plus user's tests</span>"],
   rowBtnTip: ["<b>本体の値を取得</b>：本体のつまみで値を変えたのに、画面や SysEx に反映されていないときに押します。本体の今の値を読み、読み込んだときと違う値を edit として取り込みます。<br><b>変更を破棄</b>：すべてのブロックの edit を捨て、本体の音もリグを読み込んだときの状態に戻します。<br><b>上書き保存</b>：今聞こえている音を、今のリグへ名前を変えずに保存します（フル機能版のみ）。<br><b>SysEx で入れた変更</b>：プログラムを変えても本体に残ります（リグを読み込み直すと消えます）。edit は Slot ごとなので、切り替えた先のプログラムがそのブロックで別の Slot を使っていると、その edit は鳴りません。", "<b>Get device values</b>: use this when you changed values with the device knobs and the screen or the SysEx did not follow. Reads the device and takes values that differ from the loaded rig as edits.<br><b>Discard changes</b>: discards every edit and returns the device to the rig as it was loaded.<br><b>Overwrite</b>: saves the sound you hear now over the current rig, keeping its name (full version only).<br><b>Changes sent by SysEx</b>: they stay on the device when you switch programs (reloading the rig clears them). Edits belong to a Slot, so if the next program uses a different Slot for that block, the edit is not heard."],
   soonList: ["<li>エフェクトの変更（v0.6 予定）</li><li>本体への保存</li><li>Rig Mode の変更</li><li>リグ設定（音量・テンポ・EXT）の変更</li><li>リグやプログラムの整理</li>", "<li>Changing the effect (planned for v0.6)</li><li>Saving to the device</li><li>Changing the Rig Mode</li><li>Rig settings (volume, tempo, EXT)</li><li>Organizing rigs and programs</li>"],
   liteNote05: ["SysEx で入れた変更は、プログラムを変えても本体に残ります（リグを読み込み直すと消えます）。edit は Slot ごとなので、切り替えた先のプログラムがそのブロックで別の Slot を使っていると、その edit は鳴りません。", "Changes sent by SysEx stay on the device when you switch programs (reloading the rig clears them). Edits belong to a Slot, so if the next program uses a different Slot for that block, the edit is not heard."]
@@ -7208,6 +7243,9 @@ document.addEventListener("click", e => { const s = e.target.closest ? e.target.
   $("introOk").addEventListener("click", () => setClosed(true));
   $("introOpen").addEventListener("click", () => setClosed(false));
 })();
+// Chocolate Plus panel: links to #chocolate open it (delegated, because applyLang rewrites the intro link)
+document.addEventListener("click", e => { const a = e.target.closest ? e.target.closest("a[href='#chocolate']") : null; if (a) $("chocolate").open = true; });
+if (location.hash === "#chocolate") $("chocolate").open = true;
 // ----- 全部元に戻す：リグを読み込んだときの状態へ、本体ごと戻す（本体の SAVE 表示が消えるように） -----
 // 戻すもの：エフェクト・全 Slot のパラメーター・選んでいる Slot・ブロック ON/OFF・On/Off Control（状態と対象）・
 // プログラム名・Rig Mode・Volume・Tempo・EXT Pedal（Min/Max）・EXT Switch・フットスイッチの機能
