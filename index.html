@@ -3781,7 +3781,8 @@ Object.assign(MSG_EXACT, {
   "Send/Return は Sub Out / Sub In とは併用できません（同じ端子を使うため）": "Send/Return cannot be used with Sub Out / Sub In (they share the same jacks)",
   "Splitter は Line Selector とは併用できません": "Splitter cannot be used with Line Selector",
   "Line Selector は Splitter とは併用できません": "Line Selector cannot be used with Splitter",
-  "本体では Mixer の前に Splitter か Line Selector が必要です": "On the device, a Mixer needs a Splitter or Line Selector before it"
+  "本体では Mixer の前に Splitter か Line Selector が必要です": "On the device, a Mixer needs a Splitter or Line Selector before it",
+  "Identity Request への応答なし（ファームウェアを確認せずに続けます）": "No reply to Identity Request (continuing without the firmware check)"
 });
 Object.assign(HTML_I18N, { saveNote: ["今聞こえている音（本体の現在の内容）を、指定した番号へそのまま保存します。保存コマンドが保存先を指定するので、内容の読み直しや書き込みは行いません。保存すると本体は保存先のリグへ切り替わります。保存後にリグ名一覧を取得し直します。名前欄で保存時のリグ名を指定できます（空欄の場合は現在のリグ名で保存します）。", "Saves the sound you are hearing now (the current contents of the device) to the specified rig number, as-is. The save command itself specifies the destination, so nothing is read back or written separately. After saving, the device switches to the saved rig and the rig name list is reloaded. You can set the rig name in the name field (if empty, the current rig name is used)."], totalNote: ["全ブロックの SysEx をまとめたものです。各ブロックは、最後に選んだ面の内容で合成します。", "The SysEx of all blocks combined. Each block uses the panel you selected last."] });
 MSG_PATTERNS.push(
@@ -3792,7 +3793,10 @@ MSG_PATTERNS.push(
   [/^本体に入りませんでした（本体: (.+)）$/, "Could not be set on the device (device: $1)"],
   [/^(.+) は Block 8〜14（下段）には置けません$/, "$1 cannot be placed on Block 8-14 (lower row)"],
   [/^(.+) は Send\/Return とは併用できません（同じ端子を使うため）$/, "$1 cannot be used with Send/Return (they share the same jacks)"],
-  [/^(.+) はリグ内に1つまでです$/, "Only one $1 per rig"]
+  [/^(.+) はリグ内に1つまでです$/, "Only one $1 per rig"],
+  [/^NEURIG の MIDI ポートが見つかりません（ポート (\d+) 個(、SINCO あり)?）$/, (m, k, s) => `NEURIG MIDI port not found (${k} port${k === "1" ? "" : "s"}${s ? (k === "1" ? ": SINCO" : ", one of them SINCO") : ""})`],
+  [/^Identity Request への応答: (.+)（ファームウェア (.+)）$/, "Identity Request reply: $1 (firmware $2)"],
+  [/^ファームウェア (.+): このツールの動作確認はファームウェア (.+) のみです$/, "Firmware $1: this tool has been tested on firmware $2 only"]
 );
 const logLines = [];
 const BUILD_VER = "v0.5.1";
@@ -4028,16 +4032,42 @@ $("btnRelease").addEventListener("click", () => {
   logMsg("セッション終了 51 を送信（本体を解放）", "sys");
   setTimeout(ui2Reload, 300);
 });
+// Firmware check. Identity Reply: F0 7E [dev] 06 02 52 6E 00 2E 00 [version: 4 ASCII digits] F7, "0132" = 1.32 (seen on a NEURIG with 1.32)
+const FW_TESTED = ["1.32"]; // firmware versions this tool has been checked on
+let fwVer = null;
+let portInfoParts = null; // what #portInfo shows while connected; drawn again after a language switch
+function renderPortInfo() {
+  if (!portInfoParts || !midiOut) return;
+  const p = portInfoParts, en = LANG === "en";
+  $("portInfo").textContent = (en ? `Out: ${p.out} / In: ${p.inn}` : `出力: ${p.out} / 入力: ${p.inn}`) + (p.fw ? ` / NEURIG ${p.fw}` : "")
+    + (p.untested ? (en ? ` (tested on firmware ${FW_TESTED.join(", ")} only)` : `（動作確認はファームウェア ${FW_TESTED.join(", ")} のみ）`) : "");
+}
+applyLang = (orig => function () { orig(); renderPortInfo(); })(applyLang);
+function fwFromIdentity(d) {
+  const v = d.slice(10, 14);
+  if (v.length !== 4 || v.some(b => b < 0x30 || b > 0x39)) return null;
+  return `${Number(String.fromCharCode(v[0], v[1]))}.${String.fromCharCode(v[2], v[3])}`;
+}
 $("btnConnect").addEventListener("click", async () => {
   showProgress("接続しています...");
   try {
     const access = await navigator.requestMIDIAccess({ sysex: true });
     const outs = [...access.outputs.values()];
     const ins = [...access.inputs.values()];
-    midiOut = outs.find(o => (o.name || "").includes("NEURIG")) || outs[0] || null;
+    // Pick both ports by name only. The first port may be another device (a Chocolate Plus in U mode shows up as "SINCO")
+    midiOut = outs.find(o => (o.name || "").includes("NEURIG")) || null;
+    midiIn = ins.find(i => (i.name || "").includes("NEURIG")) || null;
+    if (!midiOut || !midiIn) {
+      const seen = [...new Set([...outs, ...ins].map(p => p.name || "?"))].join(", ") || "-";
+      const choc = [...outs, ...ins].some(p => (p.name || "").includes("SINCO"));
+      logMsg(`NEURIG の MIDI ポートが見つかりません（ポート ${new Set([...outs, ...ins].map(p => p.name || "?")).size} 個${choc ? "、SINCO あり" : ""}）`, "err"); // no names except SINCO in the log (it goes into the trial report)
+      midiOut = null; midiIn = null; hideProgress();
+      window.alert(LANG === "en"
+        ? `NEURIG was not found.\nMIDI ports found: ${seen}\nConnect the NEURIG to this computer with a USB cable that carries data, then press [Connect to NEURIG] again.` + (choc ? `\n"SINCO" is probably a Chocolate Plus (or another M-VAVE device) in U mode, not the NEURIG.` : "")
+        : `NEURIG が見つかりませんでした。\n見つかった MIDI ポート: ${seen}\nデータ通信に対応した USB ケーブルで NEURIG をパソコンにつないでから、もう一度「NEURIGと接続」を押してください。` + (choc ? `\n「SINCO」はおそらく U モードの Chocolate Plus（または別の M-VAVE 製品）で、NEURIG ではありません。` : ""));
+      return;
+    }
     if (midiOut) { const _send = midiOut.send.bind(midiOut); midiOut.send = (dd, t) => { window.__lastTxAt = Date.now(); return t === undefined ? _send(dd) : _send(dd, t); }; }
-    midiIn = ins.find(i => (i.name || "").includes("NEURIG")) || ins[0] || null;
-    if (!midiOut) { logMsg("MIDI 出力ポートが見つかりません", "err"); hideProgress(); return; }
     if (midiIn) midiIn.onmidimessage = onMidiMessage;
     if (midiIn) {
       // セッション開始（2026-12-02 実機で確認）: 公式アプリは接続直後に F0 52 00 6E 50 F7 を送り、本体が F0 52 00 6E 00 00 F7 を返す。これを送ると本体フットスイッチの通知（CC#69 / 51 00 14）が USB でも届くようになるため、全版で接続の最初に送る。終了時は releaseSession が 51（PC Sync Off）を送って本体を解放する
@@ -4060,7 +4090,15 @@ $("btnConnect").addEventListener("click", async () => {
       const res = await sendAndWait([...HEAD, 0x5F, 0xF7], d => d.length >= 7 && d[4] === 0x64 && d[5] === 0x60, 2000);
       if (!res) { logMsg("NEURIG から応答がありません。USB 接続を確認してください", "err"); midiIn.onmidimessage = null; midiOut = null; midiIn = null; hideProgress(); return; }
     }
-    $("portInfo").textContent = `出力: ${midiOut.name || "?"} / 入力: ${midiIn ? (midiIn.name || "?") : "なし"}`;
+    // Firmware check after session and ping, before 33. No reply within 1 s: go on without it
+    const idRes = await sendAndWait([0xF0, 0x7E, 0x7F, 0x06, 0x01, 0xF7], d => d.length >= 15 && d[0] === 0xF0 && d[1] === 0x7E && d[3] === 0x06 && d[4] === 0x02 && d[5] === 0x52, 1000);
+    fwVer = idRes ? fwFromIdentity(idRes) : null;
+    logMsg(idRes ? `Identity Request への応答: ${idRes.map(hx).join(" ")}（ファームウェア ${fwVer || "?"}）` : "Identity Request への応答なし（ファームウェアを確認せずに続けます）", "sys");
+    const fwUntested = fwVer !== null && !FW_TESTED.includes(fwVer);
+    if (fwUntested) logMsg(`ファームウェア ${fwVer}: このツールの動作確認はファームウェア ${FW_TESTED.join(", ")} のみです`, "sys");
+    portInfoParts = { out: midiOut.name || "?", inn: midiIn ? (midiIn.name || "?") : "-", fw: fwVer, untested: fwUntested };
+    $("portInfo").removeAttribute("data-i18n"); // otherwise applyLang resets the line to "Not connected"
+    renderPortInfo();
     $("btnFetch").disabled = !midiIn;
     $("btnConnect").disabled = true;
     $("btnRelease").hidden = false;
