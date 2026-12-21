@@ -4136,7 +4136,7 @@ $("btnConnect").addEventListener("click", async () => {
     $("rigTempo").disabled = false;
     $("rigTempoNum").disabled = false;
     $("btnTap").disabled = false;
-    $("rigModeSel").disabled = false;
+    $("rigModeSel").disabled = FREE_TIER; // limited build: Rig Mode is read-only (no 51 00 06)
     for (let i = 0; i < 4; i++) $("fsw" + i).disabled = false;
     document.querySelectorAll(".swAssignSel").forEach(el => el.disabled = false);
     document.querySelectorAll(".fsAssignSel").forEach(el => el.disabled = false);
@@ -5243,7 +5243,7 @@ function applyModeVisibility() {
   if (!stomp && swAssignMode) exitSwAssignMode();
   refreshFsUI();
 }
-$("rigModeSel").addEventListener("change", () => { applyModeVisibility(); renderChain(); renderEditor(); regenerate(); if (!midiOut) return; const stomp = $("rigModeSel").value === "stomp"; midiOut.send(modeMsg(stomp)); logMsg(`${stomp ? "ストンプ" : "プログラム"}モードへ切り替えました（51 00 06）`, "tx"); });
+$("rigModeSel").addEventListener("change", () => { if (FREE_TIER) { /* limited build: read-only. Two options, so a change is always a flip: undo it and send nothing */ const s = $("rigModeSel"); s.value = s.value === "stomp" ? "prog" : "stomp"; return; } applyModeVisibility(); renderChain(); renderEditor(); regenerate(); if (!midiOut) return; const stomp = $("rigModeSel").value === "stomp"; midiOut.send(modeMsg(stomp)); logMsg(`${stomp ? "ストンプ" : "プログラム"}モードへ切り替えました（51 00 06）`, "tx"); });
 applyModeVisibility();
 let tapTimes = [], allBypassOn = false, bypassSnapshot = null;
 function tapTempoInput() {
@@ -7175,6 +7175,8 @@ function applyLiteMode() {
   document.body.classList.toggle("lite", FREE_TIER);
   document.querySelectorAll(".proonly:not(.panel), .devbtn-wrap").forEach(el => { el.inert = FREE_TIER; });
   const sw = $("liteSw"); if (sw) sw.checked = FREE_TIER;
+  // #rigModeSel is only visually hidden (.srOnly): in the limited build keep it away from Tab and screen readers
+  const rms = $("rigModeSel"); rms.inert = FREE_TIER; if (midiOut) rms.disabled = FREE_TIER;
 }
 // edit 中のブロックをすべて読み込み時の音へ戻して、edit を消す（モード切替用）
 function discardAllEdits() {
