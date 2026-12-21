@@ -4079,7 +4079,7 @@ $("btnConnect").addEventListener("click", async () => {
       if (res50 && res50[5] !== 0x00) {
         const inUse = res50[5] === 0x11;
         const msg = inUse
-          ? (LANG === "en" ? "The SessionZ Pedal app is connected to this NEURIG over Bluetooth.\nDisconnect it in the app, then press Connect again." : "純正アプリ（SessionZ Pedal）が Bluetooth でこの NEURIG につながっています。\nアプリで切断してから、もう一度「NEURIGと接続」を押してください。")
+          ? (LANG === "en" ? "The NEURIG refused this tool's session because the SessionZ Pedal app is connected to it over Bluetooth.\nDisconnect the app (or turn off Bluetooth on the NEURIG), then press [Connect to NEURIG] again.\nWhile the app is connected, a Chocolate Plus in H mode connected directly to the NEURIG's USB port still works (checked on firmware 1.32)." : "純正アプリ（SessionZ Pedal）が Bluetooth でつながっているため、NEURIG がこのツールとの接続（セッション）を受け付けませんでした。\nアプリで切断するか、本体の Bluetooth をオフにしてから、もう一度「NEURIGと接続」を押してください。\nなお、アプリがつながっていても、H モードで本体の USB に直接つないだ Chocolate Plus はそのまま使えます（ファームウェア 1.32 で確認）。")
           : (LANG === "en" ? `Could not connect (code ${hx(res50[5])}).` : `接続できませんでした（コード ${hx(res50[5])}）。`);
         logMsg(inUse ? "接続できません：純正アプリが Bluetooth で接続中（コード 11）" : `接続できません（コード ${hx(res50[5])}）`, "err");
         midiIn.onmidimessage = null; midiOut = null; midiIn = null; hideProgress(); window.alert(msg); return;
