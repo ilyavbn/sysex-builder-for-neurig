@@ -3915,7 +3915,7 @@ function refreshRigNumNames() {
 // Until Reload: device notifications are not applied to the editor, and the SysEx is hidden and cannot be copied. No automatic reload.
 function markRigStale(rig) {
   if (rigStale) return;
-  rigStale = true; rigGen++; // queued writes built for the old rig check this and stop, also after [Reload]
+  rigStale = true; slotsLater = {}; if (!prefetchState) pfRecoveryClear(); rigGen++; // queued writes built for the old rig check this and stop, also after [Reload]
   rigStaleMuted = !!prefetchState; // its last commands may have landed in the new rig: loading that rig again drops them
   if (prefetchState) prefetchState.rigChanged = true; // this pre-read muted the rig the unit has just left: restore nothing into the new one
   cancelPrefetch();
@@ -4077,7 +4077,7 @@ function ui2Reload() { try { location.reload(); } catch (e) {} }
 $("btnRelease").addEventListener("click", async () => {
   if (!window.confirm(LANG === "en" ? "Release the NEURIG from this tool so the app or other software can use it?\nThe page will reload, and edits that are only in this tool will be cleared." : "本体をツールから解放して、純正アプリなどで使えるようにしますか？\nページを読み込み直すので、ツールの中だけにある edit は消えます。")) return;
   loadSeq++; // a running Slot pre-read puts back Slots and volume first; a scheduled one does not start
-  for (let i = 0; i < 60 && (prefetchState || slotFetchBusy); i++) { cancelPrefetch(); await sleep(50); }
+  for (let i = 0; i < 60 && (prefetchState || slotFetchBusy || progRefreshBusy || slotsLater[liveProg]); i++) { cancelPrefetch(); await sleep(50); }
   releaseSession();
   logMsg("セッション終了 51 を送信（本体を解放）", "sys");
   setTimeout(ui2Reload, 300);
@@ -4100,7 +4100,7 @@ function fwFromIdentity(d) {
 }
 $("btnConnect").addEventListener("click", async () => {
   showProgress("接続しています...");
-  rigStale = false; loadedRigNum = null; // a new connection starts without a loaded editor
+  rigStale = false; loadedRigNum = null; slotsLater = {}; // a new connection starts without a loaded editor
   try {
     const access = await navigator.requestMIDIAccess({ sysex: true });
     const outs = [...access.outputs.values()];
@@ -4173,6 +4173,7 @@ $("btnConnect").addEventListener("click", async () => {
       for (let i = 0; i < 30 && curRigNum === null; i++) await sleep(100);
       if (!midiOut) return;
       if (curRigNum === null) { logMsg("自動読み込み: 現在のリグ番号が分からなかったため、自動では読み込みませんでした", "sys"); return; }
+      await pfRecoverOnConnect(); // before the load reads Rig Volume and Slots back from the device
       $("btnLoadSel").click();
       for (let i = 0; i < 250 && $("btnLoadSel").disabled; i++) await sleep(200);
       const nb = $("btnAllRigNames");
@@ -4740,13 +4741,22 @@ async function fetchSlotVals(b, settleMs = 600) {
   } finally { fxSyncBusy = false; busyOff(); }
 }
 let slotFetchBusy = false, slotFetchBlock = -1;
-async function fetchBlockSlots(b) {
+// 1.32 ignores a Slot command for a program that is not selected (no echo, no effect). So Slots that a read left changed in a
+// program are put back by refreshProgState when that program is selected again. Loading a rig brings its saved Slots back anyway
+let slotsLater = {}; // program -> { block: Slot }
+// Has the program been changed since time t, or changed and changed back? Then what was read or sent since may belong to another program
+const progMoved = (p, t) => liveProg !== p || (window.__lastProgAt || 0) >= t;
+let homesProg = -1; // the program whose own Slots were read last. Right after a program change blocks[] still holds the other program's: do not step Slots until then
+function slotLater(prog, b, s) { (slotsLater[prog] = slotsLater[prog] || {})[b] = s; }
+async function fetchBlockSlots(b, retryN = 0) {
   const st = blocks[b];
   if (!midiOut || !midiIn || slotFetchBusy || rigStale) return; // stale editor: the Slots would switch on another rig
+  if ($("btnFetch").disabled) return; // a rig is loading: its dump would hold values of temporary Slots. The pre-read after the load gets them all
   // 先読みが走っていたら止めて、復帰が済んでから取り直す
   if (prefetchState) { cancelPrefetch(); setTimeout(() => fetchBlockSlots(b), 300); return; }
   // 読み直し（refreshProgState）の最中は Slot を動かさない。終わってからやり直す
   if (progRefreshBusy) { setTimeout(() => fetchBlockSlots(b), 300); return; }
+  if (homesProg !== liveProg && !isStompRig()) { if (retryN < 10) setTimeout(() => fetchBlockSlots(b, retryN + 1), 300); return; }
   // await の前に旗を立てる（待っている間に読み直しや別の取得が割り込まないように）
   slotFetchBusy = true; slotFetchBlock = b; busyOn();
   const genAtStart = rigGen; // a stale mark during the fetch: no more Slot commands, not even the restore or the landing
@@ -4758,26 +4768,26 @@ async function fetchBlockSlots(b) {
     if (st.baseSlot !== undefined && !st.slotVals[st.baseSlot] && st.baseParams && st.baseParams.length) st.slotVals[st.baseSlot] = st.baseParams;
     const missing = [0, 1, 2].filter(x => !st.slotVals[x]);
     if (!missing.length) return;
-    const progAtStart = liveProg;
+    const progAtStart = liveProg, startedAt = Date.now();
     const homeAtStart = st.homeSlot !== undefined ? st.homeSlot : st.cvSlot;
     let touched = false;
     for (const s of missing) {
       // プログラムが切り替わったら、新しいプログラムへは Slot 命令を出さずに中止
       if (rigGen !== genAtStart) { st._landOn = undefined; return; }
-      if (liveProg !== progAtStart) break;
+      if (progMoved(progAtStart, startedAt)) break;
       touched = true;
       if (await sendAcked(slotMsg(b, progAtStart, s), 250)) await sleep(10); // 返事が来たら少しだけ置いて読む
 
       if (rigGen !== genAtStart) { st._landOn = undefined; return; }
-      if (liveProg !== progAtStart) break;
+      if (progMoved(progAtStart, startedAt)) break;
       const vals = await fetchSlotVals(b, 100);
       if (rigGen !== genAtStart) { st._landOn = undefined; return; }
-      if (liveProg !== progAtStart) break; // 切替後に読んだ値は別プログラムの Slot の可能性があるので捨てる
+      if (progMoved(progAtStart, startedAt)) break; // 切替後に読んだ値は別プログラムの Slot の可能性があるので捨てる
       if (vals) { st.slotVals[s] = vals; if (selBlock === b) { renderEditor(); ueRender(); } } // 取れた Slot から表示する
     }
-    if (liveProg !== progAtStart) {
+    if (progMoved(progAtStart, startedAt)) {
       // 元のプログラムで一時的に切り替えた Slot を、元のホームへ戻しておく（戻ってきたときに一時的な Slot をホームと読まないように）
-      if (touched && homeAtStart !== undefined) { midiOut.send(slotMsg(b, progAtStart, homeAtStart)); await sleep(150); }
+      if (touched && homeAtStart !== undefined) slotLater(progAtStart, b, homeAtStart);
       if (st.homeSlot !== undefined && st.slotVals[st.homeSlot]) { st.baseParams = st.slotVals[st.homeSlot]; st.baseSlot = st.homeSlot; }
       st._landOn = undefined;
       logMsg(`Block ${b + 1}: 取得中にプログラムが切り替わったため、Slot の着地を中止しました`, "sys");
@@ -4797,13 +4807,67 @@ async function fetchBlockSlots(b) {
     await sleep(50);
     logMsg(`Block ${b + 1}: 全Slotの現在値を取得しました`, "sys");
     if (selBlock === b) { renderEditor(); regenerate(); }
-  } finally { slotFetchBusy = false; slotFetchBlock = -1; busyOff(); }
+  } finally {
+    slotFetchBusy = false; slotFetchBlock = -1; busyOff();
+    if (slotsLater[liveProg]) refreshProgState(true); // the program is selected again already
+  }
 }
 
 // ---- Slot の先読み（読み込み直後に裏で全ブロック分を揃える。音量を 0 にしてから切り替えるので音は出ない） ----
 // 方式: Slot ごとに「必要なブロックを全部その Slot へ切り替えてから一括ダンプを1回読む」（ブロックごとの往復にしない）
 let prefetchState = null;
 function cancelPrefetch() { if (prefetchState) prefetchState.cancelled = true; }
+// Recovery record: if the page dies during the pre-read (USB unplug, crash, closed tab), the NEURIG keeps Rig Volume 0 and temporary Slots.
+// Written before muting, removed once the finally of prefetchAllSlots has put things back, checked on the next connect.
+const PF_RECOVERY_KEY = "sxbPrefetchRecovery";
+let pfCutOff = false; // the port disappeared during a pre-read of this page
+const PF_RECOVERY_MAX_AGE = 24 * 3600 * 1000; // an older record is only shown, never sent
+function pfRecoverySave(rec) { try { localStorage.setItem(PF_RECOVERY_KEY, JSON.stringify(rec)); } catch (e) {} }
+function pfRecoveryHas() { try { return localStorage.getItem(PF_RECOVERY_KEY) !== null; } catch (e) { return false; } }
+function pfRecoveryClear(t) { try { if (t === undefined || (JSON.parse(localStorage.getItem(PF_RECOVERY_KEY) || "{}") || {}).t === t) localStorage.removeItem(PF_RECOVERY_KEY); } catch (e) {} }
+MSG_PATTERNS.push(
+  [/^前回の Slot 先読みが途中で止まっていました（Rig (\d+)）。本体は Rig (\d+) なので、復帰の命令は送りません$/, "The last Slot pre-read (Rig $1) was cut off. The NEURIG is on Rig $2, so no restore commands are sent"],
+  [/^前回の Slot 先読みが途中で止まっていました（Rig (\d+)）。古い記録なので、復帰の命令は送りません$/, "The last Slot pre-read (Rig $1) was cut off. The record is old, so no restore commands are sent"],
+  [/^前回止まった Slot 先読みの復帰をスキップしました（Rig (\d+)）$/, "Skipped restoring the cut-off Slot pre-read (Rig $1)"],
+  [/^前回止まった Slot 先読みから復帰しました：Rig (\d+) Program (\d+) の Slot（(\d+) ブロック）、Rig Volume (\d+)$/, "Restored after the cut-off Slot pre-read: Rig $1, Program $2 Slots ($3 blocks), Rig Volume $4"]
+);
+async function pfRecoverOnConnect() {
+  let rec = null; try { rec = JSON.parse(localStorage.getItem(PF_RECOVERY_KEY) || "null"); } catch (e) { pfRecoveryClear(); return; }
+  if (!rec) return;
+  const inRange = (v, lo, hi) => Number.isInteger(v) && v >= lo && v <= hi;
+  const seenB = new Set();
+  if (rec.v !== 1 || !Number.isFinite(rec.t) || !inRange(rec.rig, 1, 200) || !inRange(rec.prog, 0, 3) || !inRange(rec.vol, 0, 127) || !Array.isArray(rec.homes) || rec.homes.length > 14
+    || !rec.homes.every(h => Array.isArray(h) && inRange(h[0], 0, 13) && inRange(h[1], 0, 2) && !seenB.has(h[0]) && seenB.add(h[0]))) { pfRecoveryClear(); return; }
+  if (!midiOut || curRigNum === null) return; // rig unknown: keep the record for the next connect
+  const en = LANG === "en", p = rec.prog + 1, when = new Date(rec.t).toLocaleString(en ? "en" : "ja"), old = Date.now() - rec.t > PF_RECOVERY_MAX_AGE;
+  if (curRigNum !== rec.rig || old) {
+    logMsg(old ? `前回の Slot 先読みが途中で止まっていました（Rig ${rec.rig}）。古い記録なので、復帰の命令は送りません` : `前回の Slot 先読みが途中で止まっていました（Rig ${rec.rig}）。本体は Rig ${curRigNum} なので、復帰の命令は送りません`, "sys");
+    window.alert(en
+      ? `The Slot pre-read of Rig ${rec.rig} on ${when} was cut off (page closed, USB unplugged, etc.).\n${old ? "That was a while ago" : `The NEURIG is on Rig ${curRigNum} now`}, so this tool does not send any restore commands.\n\nUnsaved changes are dropped when the rig changes, so Rig ${rec.rig} is normally unchanged. If Auto Save was ON, they may have been saved into Rig ${rec.rig}: set its Rig Volume back to ${rec.vol} and check the Slots of Program ${p}.`
+      : `${when} に、Rig ${rec.rig} の Slot 先読みが途中で止まりました（ページを閉じた、USB が抜けた など）。\n${old ? "時間がたっているため" : `本体は今 Rig ${curRigNum} なので`}、このツールからは元に戻す命令を送りません。\n\n保存していない変更はリグを切り替えると消えるため、通常 Rig ${rec.rig} は元のままです。オートセーブが ON だった場合は Rig ${rec.rig} に保存されている可能性があります。Rig Volume を ${rec.vol} に戻し、Program ${p} の Slot を確認してください。`);
+    pfRecoveryClear(); return;
+  }
+  const ok = window.confirm(en
+    ? `The Slot pre-read of Rig ${rec.rig} on ${when} was cut off (page closed, USB unplugged, etc.).\nThe NEURIG may still have Rig Volume at 0 and some blocks on a temporary Slot.\n\nRestore them now? (Rig Volume back to ${rec.vol} if it is still 0, and the Slots of Program ${p} back to how they were when the rig was loaded)\n\nCancel skips the restore. To drop the changes instead, switch to another rig and back without saving.`
+    : `${when} に、Rig ${rec.rig} の Slot 先読みが途中で止まりました（ページを閉じた、USB が抜けた など）。\n本体の Rig Volume が 0 のまま、一部のブロックが先読み用の Slot のままになっている可能性があります。\n\n今すぐ元に戻しますか？（Rig Volume が 0 のままなら ${rec.vol} に戻し、Program ${p} の Slot を読み込み時の状態に戻します）\n\nキャンセルすると元に戻しません。変更を捨てる場合は、保存せずに別のリグへ切り替えてから戻してください。`);
+  if (!ok) { pfRecoveryClear(); logMsg(`前回止まった Slot 先読みの復帰をスキップしました（Rig ${rec.rig}）`, "sys"); return; }
+  // Same commands and order as the finally of prefetchAllSlots: Slots first (still muted), then the volume
+  // (if another program is selected now, the Slots wait for refreshProgState: see slotLater)
+  const notice = rigNotice, r7 = await sendAndWait([...HEAD, 0x51, 0x00, 0x7F, 0xF7], d => d[5] === 0x51 && d[7] === 0x7F, 2500);
+  if (notice !== rigNotice) { // the rig was changed while the question was open (its notices come before this answer): restore nothing, load the rig the unit is on
+    rigQueryAt = Date.now();
+    try { midiOut.send([0xF0, 0x52, 0x00, 0x6E, 0x33, 0xF7]); } catch (e) {}
+    for (let i = 0; i < 10 && rigQueryAt; i++) await sleep(50);
+    pfRecoveryClear(); logMsg(`前回止まった Slot 先読みの復帰をスキップしました（Rig ${rec.rig}）`, "sys"); return;
+  }
+  const known = !!r7 && r7.length >= 200, here = !known || r7[83] + r7[84] * 128 === rec.prog;
+  const volNow = known ? r7[8] + r7[9] * 128 : 0; // not 0: the volume was put back already, and may have been changed since
+  for (const [b, s] of rec.homes) { if (!here) { slotLater(rec.prog, b, s); continue; } try { midiOut.send(slotMsg(b, rec.prog, s)); } catch (e) {} await sleep(15); }
+  if (!volNow) try { midiOut.send(rigVolMsg(rec.vol)); } catch (e) {}
+  await sleep(150);
+  pfRecoveryClear();
+  logMsg(`前回止まった Slot 先読みから復帰しました：Rig ${rec.rig} Program ${p} の Slot（${rec.homes.length} ブロック）、Rig Volume ${volNow || rec.vol}`, "tx");
+}
 async function collectSlotPass(needSet, pf) {
   if (captureBuf || fxSyncBusy) return null;
   fxSyncBusy = true; busyOn();
@@ -4829,7 +4893,7 @@ async function prefetchAllSlots(retryN = 0, seq = loadSeq) {
   if (seq !== loadSeq) return; // 別の読み込みが始まっていたら、古い先読みは始めない
   if (rigStale) return; // the NEURIG is on another rig: never mute it or move its Slots
   // 読み込み直後は Block 1 の Slot 取得や状態の読み直しが読み取り枠を使っていることがある。空くまで少し待って始める
-  if (slotFetchBusy || fxSyncBusy || captureBuf) { if (retryN < 5) setTimeout(() => prefetchAllSlots(retryN + 1, seq), 400); return; }
+  if (slotFetchBusy || fxSyncBusy || captureBuf || progRefreshBusy || slotsLater[liveProg] || (homesProg !== liveProg && !isStompRig())) { if (retryN < 5) setTimeout(() => prefetchAllSlots(retryN + 1, seq), 400); return; }
   if (isStompRig()) return;
   const targets = [];
   blocks.forEach((st, b) => {
@@ -4840,20 +4904,22 @@ async function prefetchAllSlots(retryN = 0, seq = loadSeq) {
   });
   if (!targets.length) return;
   const progAtStart = liveProg;
-  // Slots the finally below puts back
+  // Slots the finally below puts back; also kept in the recovery record
   const homes = targets.map(b => { const st = blocks[b]; return [b, st.homeSlot !== undefined ? st.homeSlot : st.cvSlot]; }).filter(([, s]) => s >= 0 && s <= 2);
-  const pf = prefetchState = { cancelled: false, keepVol: false, origVol: Number($("rigVol").value) };
+  const pf = prefetchState = { cancelled: false, keepVol: false, origVol: Number($("rigVol").value), t: Date.now() };
+  if (curRigNum !== null) pfRecoverySave({ v: 1, rig: curRigNum, prog: progAtStart, vol: pf.origVol, homes, t: pf.t });
   showProgress("全ブロックの Slot を先読み中（ミュート中）");
   logMsg("Slot の先読みを開始しました（音量を 0 にしています）", "sys");
+  const moved = () => progMoved(progAtStart, pf.t);
   try {
     try { midiOut.send(rigVolMsg(0)); } catch (e) {}
     $("rigVol").value = 0; $("rigVolVal").textContent = "0";
     await sleep(120);
     for (const sIdx of [0, 1, 2]) {
-      if (pf.cancelled || liveProg !== progAtStart) break;
+      if (pf.cancelled || moved()) break;
       const need = targets.filter(b => !blocks[b].slotVals[sIdx]);
       if (!need.length) continue;
-      for (const b of need) { if (pf.cancelled || liveProg !== progAtStart) break; try { midiOut.send(slotMsg(b, progAtStart, sIdx)); } catch (e) {} await sleep(15); }
+      for (const b of need) { if (pf.cancelled || moved()) break; try { midiOut.send(slotMsg(b, progAtStart, sIdx)); } catch (e) {} await sleep(15); }
       if (pf.cancelled) break;
       await sleep(60);
       // 読み取り枠が他の読み直しと競合したら、少し置いて同じパスをやり直す（先読み全体は止めない）
@@ -4863,7 +4929,7 @@ async function prefetchAllSlots(retryN = 0, seq = loadSeq) {
         if (got) break;
         await sleep(250);
       }
-      if (!got || pf.cancelled || liveProg !== progAtStart) break;
+      if (!got || pf.cancelled || moved()) break;
       for (const b of need) {
         const rec = got.get(b);
         if (!rec) continue;
@@ -4877,18 +4943,23 @@ async function prefetchAllSlots(retryN = 0, seq = loadSeq) {
     // A program change on the unit can be the first half of footswitches 3+4 (next rig). The rig notice comes up to about 0.2 s later, and
     // whatever is sent meanwhile lands in the NEW rig (seen on 1.32: a Rig Volume did). So stay muted until it is clear which rig is loaded
     let settled = false;
-    const settle = async () => { if (liveProg !== progAtStart && !settled) { settled = true; await sleep(300); } };
+    const settle = async () => { if (moved() && !settled) { settled = true; await sleep(300); } };
     try {
       await settle();
       // 先に Slot を元の位置へ戻し（まだミュート中）、最後に音量を戻す
       // If the unit moved to another rig meanwhile (markRigStale), the muted rig is no longer loaded: send nothing to the new rig, only put the slider back
       // Not from blocks[]: after a program change it already holds the new program's Slots, and after picking another rig on the page none at all
       const kept = ueHomeByProg[progAtStart] || [];
-      for (const [b, s0] of homes) { if (pf.rigChanged) break; const home = kept[b] !== undefined ? kept[b] : s0; try { midiOut.send(slotMsg(b, progAtStart, home)); } catch (e) {} await sleep(15); }
+      for (const [b, s0] of homes) { if (pf.rigChanged) break; const home = kept[b] !== undefined ? kept[b] : s0; if (moved()) { slotLater(progAtStart, b, home); continue; } try { midiOut.send(slotMsg(b, progAtStart, home)); } catch (e) {} await sleep(15); }
       await settle();
       if (!pf.keepVol && Number($("rigVol").value) === 0) { if (!pf.rigChanged) { try { midiOut.send(rigVolMsg(pf.origVol)); } catch (e) {} } $("rigVol").value = pf.origVol; $("rigVolVal").textContent = String(pf.origVol); }
     } finally { prefetchState = null; } // only now: sendRigSwitch waits for it
+    // Keep the recovery record if the port is gone (USB unplugged): the restore above did not reach the NEURIG. [Reload] offers it if the port comes back
+    // Also while the Slots wait for their program: refreshProgState clears it then
+    if (!midiOut || midiOut.state === "disconnected") pfCutOff = true;
+    else if (!slotsLater[progAtStart]) pfRecoveryClear(pf.t);
     logMsg(pf.cancelled ? "Slot の先読みを中断しました" : "Slot の先読みが終わりました", "sys");
+    if (slotsLater[liveProg]) refreshProgState(true); // the program is selected again already
   }
 }
 function selectStompBase(b) {
@@ -4986,6 +5057,7 @@ $("btnFetch").addEventListener("click", async () => {
   $("btnFetch").disabled = true;
   // A running Slot pre-read first puts back its Slots: until then the dump holds values of temporary Slots
   for (let i = 0; i < 60 && (prefetchState || slotFetchBusy || progRefreshBusy); i++) { cancelPrefetch(); await sleep(50); }
+  if (slotsLater[liveProg]) await refreshProgState(true); // Slots still waiting for this program
   rigStale = false; loadedRigNum = null; // reloading makes the editor match the unit again
   const rigAtStart = curRigNum;
   showProgress("本体から読み込んでいます...");
@@ -5029,6 +5101,7 @@ $("btnFetch").addEventListener("click", async () => {
   }
   setProgress(97, "エフェクトIDで照合中...");
   let ids7 = null;
+  homesProg = liveProg; // unless the dump says otherwise below
   const res7 = await sendAndWait([...HEAD, 0x51, 0x00, 0x7F, 0xF7], d => d[5] === 0x51 && d[7] === 0x7F, 5000);
   if (res7) ids7 = parse7fBlockIds(res7);
   idShift7 = 0;
@@ -5069,7 +5142,7 @@ $("btnFetch").addEventListener("click", async () => {
       logMsg(`Foot Switch 機能（ダンプ g11〜g14）: ${fsv.map((v, i) => `SW${i + 1}=${FS_OPTIONS[v] || v}`).join(", ")}`, "sys");
     }
     { const g15 = res7[83] + res7[84] * 128, g30 = res7[158] + res7[159] * 128;
-      if (g15 >= 0 && g15 <= 3) { liveProg = g15; const lp = $("liveProgSel"); if (lp) lp.value = String(g15); for (let b = 0; b < 14; b++) oocTargets[g15][b] = (g30 >> b) & 1 ? 1 : 0; oocState = [0, 0, 0, 0]; refreshOocButtons(); logMsg(`現在のプログラム: P${g15 + 1}、On/Off Control 対象: ${[0,1,2,3,4,5,6,7,8,9,10,11,12,13].filter(b => (g30 >> b) & 1).map(b => "Block " + (b + 1)).join(", ") || "なし"}`, "sys"); } }
+      if (g15 >= 0 && g15 <= 3) { liveProg = homesProg = g15; const lp = $("liveProgSel"); if (lp) lp.value = String(g15); for (let b = 0; b < 14; b++) oocTargets[g15][b] = (g30 >> b) & 1 ? 1 : 0; oocState = [0, 0, 0, 0]; refreshOocButtons(); logMsg(`現在のプログラム: P${g15 + 1}、On/Off Control 対象: ${[0,1,2,3,4,5,6,7,8,9,10,11,12,13].filter(b => (g30 >> b) & 1).map(b => "Block " + (b + 1)).join(", ") || "なし"}`, "sys"); } }
     { const meta = parse7fMeta(res7); if (meta) { const slotsC = meta.slotsAbs ? meta.slots.slice() : meta.slots.map((_, b) => { const src = b + idShift7; return src >= 0 && src < 14 ? meta.slots[src] : 0; }); slotsC.forEach((sl, b) => { if (sl >= 0 && sl <= 2) blocks[b].storedSlot = sl; }); const effC = (meta.effSlots || meta.slots).map((_, b) => { const src = b + idShift7; return src >= 0 && src < 14 ? (meta.effSlots || meta.slots)[src] : 0; }); effC.forEach((sl, b) => { if (sl >= 0 && sl <= 2) blocks[b].cvSlot = sl; }); const used = slotsC.map((sl, b) => sl > 0 ? `Block ${b + 1}=Slot${sl + 1}` : null).filter(Boolean); if (used.length) logMsg(`プログラムが選択中のSlot: ${used.join(", ")}`, "sys"); const effUsed = effC.map((sl, b) => sl !== slotsC[b] ? `Block ${b + 1}=Slot${sl + 1}` : null).filter(Boolean); if (effUsed.length) logMsg(`本体が表示中のSlot（保存値と違うもの）: ${effUsed.join(", ")}`, "sys"); } }
     const nms = parseRigNames(res7);
     if (nms.length) {
@@ -5343,7 +5416,7 @@ $("btnTap").addEventListener("click", () => {
     logMsg(`TAP: ${bpm} BPM`, "tx");
   }
 });
-let progRefreshRetry = false, progRefreshRetryHome = false;
+let progRefreshRetry = false, progRefreshRetryHome = false, prog7fMiss = 0;
 async function refreshProgState(updateHome) {
   resetRigCompare();
   if (!midiOut || rigStale) return; // stale editor: do not read another rig into it
@@ -5357,13 +5430,28 @@ async function refreshProgState(updateHome) {
   try {
     // 送信中の命令（復元の Slot 書き戻しなど）が終わってから読む。途中で読むと一時的な Slot をホームと誤記録する
     await sendQueue;
-    const res7 = await sendAndWait([...HEAD, 0x51, 0x00, 0x7F, 0xF7], d => d[5] === 0x51 && d[7] === 0x7F, 2500);
+    const read7 = () => sendAndWait([...HEAD, 0x51, 0x00, 0x7F, 0xF7], d => d[5] === 0x51 && d[7] === 0x7F, 2500);
+    let res7 = await read7();
     // Footswitches 3+4 (next rig) first report a program change, then the new rig: this answer may already describe that rig
     if (gen !== rigGen || notice !== rigNotice) return;
-    if (!res7 || res7.length < 200) return;
+    // No answer: ask again, up to 3 times. Without it the own Slots of this program stay unknown, and waiting Slots are not put back
+    const missed = () => { if (res7 && res7.length >= 200) { prog7fMiss = 0; return false; } if (updateHome && (prog7fMiss = (prog7fMiss + 1) % 4)) setTimeout(() => refreshProgState(true), 300); return true; };
+    if (missed()) return;
+    const p = res7[83] + res7[84] * 128; // the program the NEURIG is on. Not liveProg: with Program Change Receive off it ignores CC#69
+    if (slotsLater[p]) { // Slots waiting for this program
+      const was = liveProg, t = Date.now();
+      await sleep(200); // not before it is clear that this was not the first half of footswitches 3+4
+      if (gen !== rigGen || notice !== rigNotice) return;
+      if (progMoved(was, t)) { setTimeout(() => refreshProgState(true), 50); return; } // changed again meanwhile
+      const later = slotsLater[p] || {}; delete slotsLater[p];
+      for (const b in later) midiOut.send(slotMsg(Number(b), p, later[b]));
+      if (!Object.keys(slotsLater).length && !prefetchState) pfRecoveryClear();
+      res7 = await read7();
+      if (gen !== rigGen || notice !== rigNotice || missed()) return;
+    }
     const g15 = res7[83] + res7[84] * 128, g30 = res7[158] + res7[159] * 128;
     if (g15 < 0 || g15 > 3) return;
-    liveProg = g15;
+    liveProg = g15; if (updateHome) homesProg = g15;
     const lp = $("liveProgSel"); if (lp) lp.value = String(g15);
     for (let b = 0; b < 14; b++) oocTargets[g15][b] = (g30 >> b) & 1 ? 1 : 0;
     refreshOocButtons();
@@ -5845,6 +5933,7 @@ async function sendRigSwitch(n) {
     loadSeq++;
     for (let i = 0; i < 60 && (prefetchState || slotFetchBusy); i++) { cancelPrefetch(); await sleep(50); }
     await sendQueue;
+    const later = slotsLater, from = curRigNum; slotsLater = {}; // the new rig brings its own Slots
     const modes = pcModeDev ? [pcModeDev] : ["bank", "direct"];
     for (const m of modes) {
       rigPcSend(n, m);
@@ -5856,6 +5945,14 @@ async function sendRigSwitch(n) {
         break;
       }
     }
+    let fresh = curRigNum !== from;
+    if (!fresh && (Object.keys(later).length || pfRecoveryHas())) { // same number: loaded again, or not switched (Program Change Receive off, no answer)? 64 60 00 = as saved
+      await sleep(300);
+      const r = await sendAndWait([...HEAD, 0x5F, 0xF7], d => d[4] === 0x64 && d[5] === 0x60, 1000);
+      fresh = !!r && r[6] === 0;
+    }
+    if (fresh) pfRecoveryClear(); // nothing left to put back
+    else slotsLater = { ...later, ...slotsLater }; // they still belong to this rig (two switches may overlap)
   } finally {
     rigSwitchBusy = false;
     if (curRigNum !== null) { $("rigNum").value = curRigNum; $("rigNumLib").value = curRigNum; $("libRigNum").value = curRigNum; $("saveRigNum").value = curRigNum; refreshRigNumNames(); }
@@ -5889,6 +5986,7 @@ $("btnLoadSel").addEventListener("click", async () => {
     rigQueryAt = Date.now();
     try { midiOut.send([0xF0, 0x52, 0x00, 0x6E, 0x33, 0xF7]); } catch (e) {}
     for (let i = 0; i < 10 && rigQueryAt; i++) await sleep(100);
+    if (pfCutOff && curRigNum === target && midiOut.state !== "disconnected") { pfCutOff = false; await pfRecoverOnConnect(); } // before the load reads Rig Volume 0 as this rig's own
     if (rigStale && rigLoaded && curRigNum !== null) target = curRigNum; // stale editor: [Reload] loads the rig the NEURIG is on now
     if (curRigNum !== target) {
       showProgress("リグを切り替えています...");
@@ -8145,11 +8243,13 @@ function ueOnDeviceMsg(d) {
 }
 // 1ブロックを本体から読み直して、今鳴っている Slot の edit を本体の値にそろえる（元の音を聴いているときは読まない）
 async function ueReadBack(b, quiet) {
-  for (let i = 0; i < 60 && prefetchState; i++) { cancelPrefetch(); await sleep(50); } // it still has to put back its Slots
+  // First let everything finish that still has to put back Slots or to read the Slots of a new program
+  for (let i = 0; i < 60 && (prefetchState || slotFetchBusy || progRefreshBusy || slotsLater[liveProg] || (homesProg !== liveProg && !isStompRig())); i++) { cancelPrefetch(); await sleep(50); }
+  if (slotsLater[liveProg] || (homesProg !== liveProg && !isStompRig())) return null; // still not known: the values would be compared with another Slot
   const st = blocks[b]; if (!uePickable(st) || !midiOut || !midiIn) return null;
   const s = isStompRig() ? 0 : (st.cvSlot ?? ueHome(st)), u = ueOf(st), o = ueOrig(st, s);
   if (!o || rigStale || (u.sel === "s" + s && u.view[s] === "orig")) return null;
-  const notice = rigNotice, vals = await fetchSlotVals(b, 150); if (!vals || rigStale || notice !== rigNotice) return null; // values of another rig
+  const prog = liveProg, t = Date.now(), notice = rigNotice, vals = await fetchSlotVals(b, 150); if (!vals || rigStale || notice !== rigNotice || progMoved(prog, t)) return null; // values of another rig or program
   const before = JSON.stringify([u.slots[s] || {}, st.fetchedOn]);
   const e = { ...(u.slots[s] || {}) };
   vals.forEach(pr => { if (o[pr.p] === undefined) return; if (pr.base !== o[pr.p]) e[pr.p] = pr.base; else delete e[pr.p]; });
